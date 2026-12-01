@@ -1,9 +1,10 @@
-"""Groq provider via langchain-groq with free-tier model fallbacks."""
+"""Groq provider via langchain-groq with cached tool-bound runnables and fallbacks."""
 
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional, Sequence
+import threading
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from app.core.config import Settings, get_settings
 from app.core.logging import logger
@@ -23,6 +24,8 @@ class GroqProvider(BaseLLMProvider):
         self.settings = settings or get_settings()
         self._llm = llm
         self._resolved_model: Optional[str] = None
+        self._runnable_cache: Dict[Tuple[str, Tuple[str, ...], float], Any] = {}
+        self._cache_lock = threading.Lock()
 
     def is_configured(self) -> bool:
         return bool(self.settings.groq_api_key)
@@ -35,7 +38,14 @@ class GroqProvider(BaseLLMProvider):
                 models.append(model)
         return models
 
-    def _build_llm(self, model: str, tools: List[Dict[str, Any]]):
+    def _build_llm(self, model: str, tools: List[Dict[str, Any]], temperature: float):
+        tool_key = tuple(t.get("name", "") for t in tools)
+        cache_key = (model, tool_key, round(float(temperature), 2))
+        with self._cache_lock:
+            cached = self._runnable_cache.get(cache_key)
+            if cached is not None:
+                return cached
+
         from langchain_groq import ChatGroq
         from langchain_core.tools import StructuredTool
         from pydantic import create_model
@@ -43,13 +53,23 @@ class GroqProvider(BaseLLMProvider):
         llm = ChatGroq(
             model=model,
             api_key=self.settings.groq_api_key,
-            temperature=0.1,
+            temperature=temperature,
             timeout=self.settings.llm_timeout_seconds,
+            max_retries=self.settings.llm_max_retries,
         )
         bound_tools = []
         for tool in tools:
-            props = (tool.get("parameters") or {}).get("properties") or {}
-            fields = {key: (Any, ...) for key in props.keys()} or {"_noop": (Optional[str], None)}
+            params = tool.get("parameters") or {}
+            props = params.get("properties") or {}
+            required = set(params.get("required") or [])
+            fields: Dict[str, Any] = {}
+            for key in props.keys():
+                if key in required:
+                    fields[key] = (Any, ...)
+                else:
+                    fields[key] = (Optional[Any], None)
+            if not fields:
+                fields = {"_noop": (Optional[str], None)}
             args_model = create_model(f"{tool['name']}Args", **fields)
 
             def _fn(**kwargs):  # pragma: no cover
@@ -63,7 +83,10 @@ class GroqProvider(BaseLLMProvider):
                     args_schema=args_model,
                 )
             )
-        return llm.bind_tools(bound_tools) if bound_tools else llm
+        runnable = llm.bind_tools(bound_tools) if bound_tools else llm
+        with self._cache_lock:
+            self._runnable_cache[cache_key] = runnable
+        return runnable
 
     def decide(self, messages: List[LLMMessage], tools: List[Dict[str, Any]], *, temperature: float = 0.1) -> LLMDecision:
         if not self.is_configured():
@@ -73,7 +96,7 @@ class GroqProvider(BaseLLMProvider):
         lc_messages = [{"role": m.role, "content": m.content} for m in messages]
         for model in self._candidate_models():
             try:
-                llm = self._llm or self._build_llm(model, tools)
+                llm = self._llm or self._build_llm(model, tools, temperature)
                 response = llm.invoke(lc_messages)
                 tool_calls: List[ToolCallRequest] = []
                 for call in getattr(response, "tool_calls", None) or []:

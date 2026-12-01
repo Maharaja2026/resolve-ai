@@ -2,6 +2,23 @@ import { getAccessToken } from "@/lib/supabase";
 
 const API_BASE = `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001"}/api/v1`;
 
+// Short-lived in-memory GET cache + in-flight deduplication for snappy navigation.
+const GET_CACHE_TTL_MS = 15_000;
+const getCache = new Map();
+const inflightRequests = new Map();
+
+export function clearApiCache(prefix) {
+  if (!prefix) {
+    getCache.clear();
+    return;
+  }
+  for (const key of getCache.keys()) {
+    if (key.startsWith(prefix)) {
+      getCache.delete(key);
+    }
+  }
+}
+
 export class ApiError extends Error {
   constructor(message, status) {
     super(message);
@@ -24,41 +41,74 @@ async function parseError(response) {
 }
 
 async function request(path, options = {}) {
-  const token = await getAccessToken();
-  const headers = { ...(options.headers || {}) };
+  const method = (options.method || "GET").toUpperCase();
+  const isGet = method === "GET" && !options.noCache;
 
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  if (isGet) {
+    const cached = getCache.get(path);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.data;
+    }
+    if (inflightRequests.has(path)) {
+      return inflightRequests.get(path);
+    }
   }
 
-  const isFormData = options.body instanceof FormData;
-  if (!isFormData && options.body !== undefined && !headers["Content-Type"]) {
-    headers["Content-Type"] = "application/json";
+  const run = (async () => {
+    const token = await getAccessToken();
+    const headers = { ...(options.headers || {}) };
+
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const isFormData = options.body instanceof FormData;
+    if (!isFormData && options.body !== undefined && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+
+    const { noCache: _ignore, ...fetchOptions } = options;
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...fetchOptions,
+      headers,
+    });
+
+    if (!response.ok) {
+      throw new ApiError(await parseError(response), response.status);
+    }
+
+    if (response.status === 204) {
+      if (!isGet) clearApiCache();
+      return null;
+    }
+
+    const contentType = response.headers.get("content-type");
+    const data = contentType?.includes("application/json")
+      ? await response.json()
+      : await response.text();
+
+    if (isGet) {
+      getCache.set(path, { data, expiresAt: Date.now() + GET_CACHE_TTL_MS });
+    } else {
+      clearApiCache();
+    }
+    return data;
+  })();
+
+  if (isGet) {
+    inflightRequests.set(path, run);
+    try {
+      return await run;
+    } finally {
+      inflightRequests.delete(path);
+    }
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
-
-  if (!response.ok) {
-    throw new ApiError(await parseError(response), response.status);
-  }
-
-  if (response.status === 204) {
-    return null;
-  }
-
-  const contentType = response.headers.get("content-type");
-  if (contentType?.includes("application/json")) {
-    return response.json();
-  }
-
-  return response.text();
+  return run;
 }
 
 export const api = {
-  getHealth: () => request("/health"),
+  getHealth: () => request("/health", { noCache: true }),
 
   getLlmStatus: () => request("/system/llm-status"),
 

@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import { homeForRole } from "@/lib/utils";
-import Skeleton from "@/components/shared/Skeleton";
+import { AppLoader } from "@/components/shared/Skeleton";
 
 export default function RoleGuard({ children, allowedRoles }) {
   const { loading, profileLoading, isAuthenticated, role, profile } = useAuth();
@@ -29,11 +29,10 @@ export default function RoleGuard({ children, allowedRoles }) {
 
   if (initialBusy) {
     return (
-      <div className="space-y-3 p-8">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-4 w-3/4" />
-      </div>
+      <AppLoader
+        label="Preparing ResolveAI"
+        sublabel="Loading your account and support workspace..."
+      />
     );
   }
 

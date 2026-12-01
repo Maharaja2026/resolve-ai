@@ -1,8 +1,11 @@
-"""Authentication and role-based authorization dependencies."""
+"""Authentication and role-based authorization dependencies with TTL caching."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Dict, Optional
+import hashlib
+import threading
+import time
+from typing import Annotated, Any, Dict, Optional, Tuple
 
 from fastapi import Depends, Header, HTTPException, status
 
@@ -10,6 +13,11 @@ from app.core.config import Settings, get_settings
 from app.core.supabase_client import get_supabase_client
 
 VALID_ROLES = {"customer", "support_agent", "admin"}
+
+_AUTH_CACHE_TTL_SECONDS = 45.0
+_AUTH_CACHE_MAX_SIZE = 512
+_auth_cache: Dict[str, Tuple[float, "AuthenticatedUser"]] = {}
+_auth_cache_lock = threading.Lock()
 
 
 class AuthenticatedUser:
@@ -32,6 +40,42 @@ class AuthenticatedUser:
     @property
     def is_admin(self) -> bool:
         return self.role == "admin"
+
+
+def clear_auth_cache() -> None:
+    with _auth_cache_lock:
+        _auth_cache.clear()
+
+
+def _token_key(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _get_cached_user(token: str) -> Optional[AuthenticatedUser]:
+    key = _token_key(token)
+    now = time.monotonic()
+    with _auth_cache_lock:
+        entry = _auth_cache.get(key)
+        if not entry:
+            return None
+        expires_at, user = entry
+        if expires_at <= now:
+            _auth_cache.pop(key, None)
+            return None
+        return user
+
+
+def _set_cached_user(token: str, user: AuthenticatedUser) -> None:
+    key = _token_key(token)
+    now = time.monotonic()
+    with _auth_cache_lock:
+        if len(_auth_cache) >= _AUTH_CACHE_MAX_SIZE:
+            expired = [k for k, (exp, _) in _auth_cache.items() if exp <= now]
+            for k in expired:
+                _auth_cache.pop(k, None)
+            if len(_auth_cache) >= _AUTH_CACHE_MAX_SIZE:
+                _auth_cache.clear()
+        _auth_cache[key] = (now + _AUTH_CACHE_TTL_SECONDS, user)
 
 
 def _load_profile(user_id: str) -> Dict[str, Any]:
@@ -74,7 +118,8 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
+    clean_token = token.strip()
+    if scheme.lower() != "bearer" or not clean_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid Authorization scheme",
@@ -83,9 +128,13 @@ async def get_current_user(
     if not settings.supabase_configured:
         raise HTTPException(status_code=503, detail="Authentication service is not configured")
 
+    cached = _get_cached_user(clean_token)
+    if cached is not None:
+        return cached
+
     client = get_supabase_client()
     try:
-        response = client.auth.get_user(token.strip())
+        response = client.auth.get_user(clean_token)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -105,12 +154,14 @@ async def get_current_user(
     if not profile.get("is_active", True):
         raise HTTPException(status_code=403, detail="Account is inactive")
 
-    return AuthenticatedUser(
+    authenticated = AuthenticatedUser(
         user_id=str(user.id),
         email=getattr(user, "email", None),
         role=str(profile.get("role") or "customer"),
         profile=profile,
     )
+    _set_cached_user(clean_token, authenticated)
+    return authenticated
 
 
 def require_roles(*roles: str):

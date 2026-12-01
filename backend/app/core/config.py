@@ -29,14 +29,14 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = ""
     supabase_db_url: str = ""
 
-    # LLM
+    # LLM (Groq primary for low-latency agent turns, Gemini fallback)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.0-flash"
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-20b"
-    llm_primary_provider: str = "gemini"
-    llm_fallback_provider: str = "groq"
-    llm_timeout_seconds: float = 45.0
+    llm_primary_provider: str = "groq"
+    llm_fallback_provider: str = "gemini"
+    llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 1
 
     # Embeddings

@@ -1,6 +1,8 @@
 import { createBrowserClient } from "@supabase/ssr";
 
 let client;
+let cachedToken = null;
+let cachedTokenExp = 0;
 
 function createStubClient() {
   const notConfigured = async () => ({
@@ -25,6 +27,11 @@ function createStubClient() {
   };
 }
 
+export function setCachedAccessToken(session) {
+  cachedToken = session?.access_token ?? null;
+  cachedTokenExp = session?.expires_at ? session.expires_at * 1000 : 0;
+}
+
 export function createClient() {
   if (client) return client;
 
@@ -46,7 +53,11 @@ export function createClient() {
 }
 
 export async function getAccessToken() {
+  if (cachedToken && (!cachedTokenExp || Date.now() < cachedTokenExp - 30_000)) {
+    return cachedToken;
+  }
   const supabase = createClient();
   const { data } = await supabase.auth.getSession();
+  setCachedAccessToken(data.session);
   return data.session?.access_token ?? null;
 }

@@ -1,15 +1,16 @@
 "use client";
 
-import { MessageSquare, Package, Ticket } from "lucide-react";
+import { ArrowUpRight, MessageSquare, Package, Sparkles, Ticket } from "lucide-react";
+import Link from "next/link";
 import { api } from "@/services/api";
 import { useApiQuery } from "@/hooks/useApiQuery";
 import StatGrid from "@/components/dashboard/StatGrid";
 import { Card, CardBody, CardHeader } from "@/components/shared/Card";
 import EmptyState from "@/components/shared/EmptyState";
 import Badge from "@/components/shared/Badge";
-import { formatCurrency, formatDate } from "@/lib/utils";
-import Link from "next/link";
+import Skeleton from "@/components/shared/Skeleton";
 import Button from "@/components/shared/Button";
+import { formatCurrency, formatDate } from "@/lib/utils";
 
 export default function CustomerDashboard() {
   const ordersQuery = useApiQuery(() => api.listOrders());
@@ -38,11 +39,13 @@ export default function CustomerDashboard() {
       label: "Open tickets",
       value: openTickets,
       icon: Ticket,
+      hint: `${tickets.length} total support tickets`,
     },
     {
       label: "Conversations",
       value: conversations.length,
       icon: MessageSquare,
+      hint: "AI-assisted threads",
     },
     {
       label: "Recent order value",
@@ -50,74 +53,115 @@ export default function CustomerDashboard() {
         ? formatCurrency(orders[0].total_amount, orders[0].currency)
         : "—",
       icon: Package,
-      hint: orders[0]?.order_reference,
+      hint: orders[0]?.order_reference || "No orders yet",
     },
   ];
 
   return (
-    <Standard className="space-y-6">
+    <div className="space-y-6">
+      {/* Quick-action banner */}
+      <div className="flex flex-col justify-between gap-4 rounded-2xl border border-teal-200/80 bg-gradient-to-r from-teal-50/90 via-white to-white p-5 shadow-2xs sm:flex-row sm:items-center animate-fade-up">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-sm shadow-teal-600/20">
+            <Sparkles className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              Need help with an order, return, or refund?
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Chat with the ResolveAI LangGraph agent for instant tracking, policy citations, and guided resolutions.
+            </p>
+          </div>
+        </div>
+        <Link href="/customer/chat" className="shrink-0">
+          <Button>
+            Open AI Support Chat
+            <ArrowUpRight className="h-4 w-4" />
+          </Button>
+        </Link>
+      </div>
+
       <StatGrid stats={stats} loading={loading} />
 
-      <Standard className="grid gap-6 lg:grid-cols-2">
-        <Card>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="rounded-2xl border-slate-200/90">
           <CardHeader>
-            <Standard className="flex items-center justify-between gap-2">
-              <h2 className="font-semibold text-zinc-900">Recent orders</h2>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">Recent orders</h2>
+                <p className="text-xs text-slate-500">Latest activity on your account</p>
+              </div>
               <Link href="/customer/orders">
-                <Button variant="ghost" className="py-1 text-teal-700">
+                <Button variant="ghost" className="py-1 text-xs text-teal-700">
                   View all
                 </Button>
               </Link>
-            </Standard>
+            </div>
           </CardHeader>
-          <CardBody className="space-y-3">
+          <CardBody className="space-y-2.5">
             {ordersQuery.error ? (
-              <p className="text-sm text-red-600">{ordersQuery.error.message}</p>
+              <p className="text-sm text-rose-600">{ordersQuery.error.message}</p>
+            ) : null}
+            {loading && orders.length === 0 ? (
+              <div className="space-y-2.5">
+                <Skeleton className="h-14 w-full" />
+                <Skeleton className="h-14 w-full" />
+              </div>
             ) : null}
             {!loading && orders.length === 0 ? (
               <EmptyState
                 title="No orders yet"
-                description="Demo orders appear after your customer profile is seeded in the backend."
+                description="Demo orders appear after your customer profile is seeded and linked."
               />
             ) : null}
             {orders.slice(0, 5).map((order) => (
-              <Standard
+              <div
                 key={order.id}
-                className="flex items-center justify-between rounded-lg border border-zinc-100 px-3 py-2"
+                className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/50 px-3.5 py-2.5 transition-colors hover:border-slate-200 hover:bg-white"
               >
-                <Standard>
-                  <p className="text-sm font-medium text-zinc-900">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">
                     {order.order_reference}
                   </p>
-                  <p className="text-xs text-zinc-500">
+                  <p className="text-xs text-slate-500">
                     {formatDate(order.ordered_at)}
                   </p>
-                </Standard>
-                <Standard className="text-right">
+                </div>
+                <div className="text-right">
                   <Badge tone="info">{order.order_status}</Badge>
-                  <p className="mt-1 text-sm font-medium text-zinc-800">
+                  <p className="mt-1 text-sm font-semibold text-slate-800">
                     {formatCurrency(order.total_amount, order.currency)}
                   </p>
-                </Standard>
-              </Standard>
+                </div>
+              </div>
             ))}
           </CardBody>
         </Card>
 
-        <Card>
+        <Card className="rounded-2xl border-slate-200/90">
           <CardHeader>
-            <Standard className="flex items-center justify-between gap-2">
-              <h2 className="font-semibold text-zinc-900">Support tickets</h2>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">Support tickets</h2>
+                <p className="text-xs text-slate-500">Escalations and active resolutions</p>
+              </div>
               <Link href="/customer/tickets">
-                <Button variant="ghost" className="py-1 text-teal-700">
+                <Button variant="ghost" className="py-1 text-xs text-teal-700">
                   View all
                 </Button>
               </Link>
-            </Standard>
+            </div>
           </CardHeader>
-          <CardBody className="space-y-3">
+          <CardBody className="space-y-2.5">
             {ticketsQuery.error ? (
-              <p className="text-sm text-red-600">{ticketsQuery.error.message}</p>
+              <p className="text-sm text-rose-600">{ticketsQuery.error.message}</p>
+            ) : null}
+            {loading && tickets.length === 0 ? (
+              <div className="space-y-2.5">
+                <Skeleton className="h-14 w-full" />
+                <Skeleton className="h-14 w-full" />
+              </div>
             ) : null}
             {!loading && tickets.length === 0 ? (
               <EmptyState
@@ -131,18 +175,18 @@ export default function CustomerDashboard() {
               />
             ) : null}
             {tickets.slice(0, 5).map((ticket) => (
-              <Standard
+              <div
                 key={ticket.id}
-                className="flex items-center justify-between rounded-lg border border-zinc-100 px-3 py-2"
+                className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/50 px-3.5 py-2.5 transition-colors hover:border-slate-200 hover:bg-white"
               >
-                <Standard>
-                  <p className="text-sm font-medium text-zinc-900">
+                <div className="min-w-0 pr-3">
+                  <p className="truncate text-sm font-semibold text-slate-900">
                     {ticket.subject || `Ticket ${ticket.id.slice(0, 8)}`}
                   </p>
-                  <p className="text-xs text-zinc-500">
+                  <p className="text-xs text-slate-500">
                     {formatDate(ticket.created_at)}
                   </p>
-                </Standard>
+                </div>
                 <Badge
                   tone={
                     ticket.status === "resolved"
@@ -154,15 +198,11 @@ export default function CustomerDashboard() {
                 >
                   {ticket.status}
                 </Badge>
-              </Standard>
+              </div>
             ))}
           </CardBody>
         </Card>
-      </Standard>
-    </Standard>
+      </div>
+    </div>
   );
-}
-
-function Standard({ children, className }) {
-  return <div className={className}>{children}</div>;
 }

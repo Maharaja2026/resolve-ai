@@ -1,4 +1,4 @@
-"""Primary Gemini with Groq fallback for agent decisions."""
+"""Primary Groq with Gemini fallback for agent decisions."""
 
 from __future__ import annotations
 

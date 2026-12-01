@@ -9,8 +9,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { createClient } from "@/lib/supabase";
-import { api } from "@/services/api";
+import { createClient, setCachedAccessToken } from "@/lib/supabase";
+import { api, clearApiCache } from "@/services/api";
 import { isStaffRole } from "@/lib/utils";
 
 const AuthContext = createContext(null);
@@ -60,6 +60,7 @@ export function AuthProvider({ children }) {
 
     supabase.auth.getSession().then(({ data }) => {
       if (!mounted) return;
+      setCachedAccessToken(data.session);
       setSession(data.session);
       setUser(data.session?.user ?? null);
       setLoading(false);
@@ -69,6 +70,7 @@ export function AuthProvider({ children }) {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return;
+      setCachedAccessToken(nextSession);
 
       // Keep session/token fresh, but do not force a profile reload flash.
       if (event === "TOKEN_REFRESHED") {
@@ -82,6 +84,7 @@ export function AuthProvider({ children }) {
       setLoading(false);
 
       if (event === "SIGNED_OUT") {
+        clearApiCache();
         setProfile(null);
         profileRef.current = null;
         loadedUserIdRef.current = null;

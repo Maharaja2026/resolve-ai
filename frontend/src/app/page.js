@@ -4,12 +4,12 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import { homeForRole } from "@/lib/utils";
-import Skeleton from "@/components/shared/Skeleton";
+import { AppLoader } from "@/components/shared/Skeleton";
 
 export default function HomePage() {
-  const { loading, profileLoading, isAuthenticated, role } = useAuth();
+  const { loading, profileLoading, isAuthenticated, role, profile } = useAuth();
   const router = useRouter();
-  const busy = loading || profileLoading;
+  const busy = loading || (isAuthenticated && !profile && profileLoading);
 
   useEffect(() => {
     if (busy) return;
@@ -21,15 +21,9 @@ export default function HomePage() {
   }, [busy, isAuthenticated, role, router]);
 
   return (
-    <motion className="flex min-h-screen items-center justify-center bg-zinc-50 p-8">
-      <motion className="w-full max-w-md space-y-3">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-4 w-full" />
-      </motion>
-    </motion>
+    <AppLoader
+      label="ResolveAI"
+      sublabel="Routing you to your workspace..."
+    />
   );
-}
-
-function motion({ children, className }) {
-  return <div className={className}>{children}</div>;
 }
